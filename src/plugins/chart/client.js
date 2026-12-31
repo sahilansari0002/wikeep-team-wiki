@@ -18,13 +18,17 @@ function number(v) {
 function read(text) {
   const c = { type: 'bar', title: '', names: [], rows: [] };
   for (const line of text.split('\n')) {
-    const m = /^\s*(.+?)\s*:\s*(.*?)\s*$/.exec(line);
+    // A time can be the label. Keep the first colon for directives like "title: Lunch: a survey".
+    const m = /^\s*(\d{1,2}:\d{2}(?::\d{2})?|.+?)\s*:\s*(.*?)\s*$/.exec(line);
     if (!m) continue;
     const key = m[1].toLowerCase();
     if (key === 'type') c.type = m[2].toLowerCase();
     else if (key === 'title') c.title = m[2];
     else if (key === 'names') c.names = m[2].split(',').map((s) => s.trim());
-    else c.rows.push({ label: m[1], values: m[2].split(',').map(number), line: line.trim() });
+    else {
+      if (/\d,\d{3}(?!\d)/.test(m[2])) throw new Error(`Write "1200" for one number or "1, 200" for two. Check this line: "${line.trim()}"`);
+      c.rows.push({ label: m[1], values: m[2].split(',').map(number), line: line.trim() });
+    }
   }
   if (!c.rows.length) throw new Error('Write one line for each label, like "Jan: 12".');
   const bad = c.rows.find((r) => r.values.some((v) => !Number.isFinite(v)));
@@ -37,7 +41,7 @@ const show = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 function draw(el, text) {
   const c = read(text);
-  const W = 680; const H = 320;
+  const W = 680; const H = c.type === 'pie' ? Math.max(320, 75 + (c.rows.length - 1) * 27) : 320;
   const svg = make('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${c.title || 'Chart'}: ${c.rows.map((r) => `${r.label} ${r.values.join(', ')}`).join('; ')}` });
   const series = Math.max(...c.rows.map((r) => r.values.length));
   if (c.type === 'pie') {
@@ -46,15 +50,19 @@ function draw(el, text) {
     c.rows.forEach((r, i) => {
       const part = Math.max(0, r.values[0]) / (total || 1);
       const end = at + part * Math.PI * 2;
-      const p = (a) => `${160 + 130 * Math.cos(a)} ${160 + 130 * Math.sin(a)}`;
-      const s = part > 0.9999 ? make('circle', { cx: 160, cy: 160, r: 130 }) : make('path', { d: `M160 160L${p(at)}A130 130 0 ${part > 0.5 ? 1 : 0} 1 ${p(end)}Z` });
+      const cy = H / 2;
+      const p = (a) => `${160 + 130 * Math.cos(a)} ${cy + 130 * Math.sin(a)}`;
+      const s = part > 0.9999 ? make('circle', { cx: 160, cy, r: 130 }) : make('path', { d: `M160 ${cy}L${p(at)}A130 130 0 ${part > 0.5 ? 1 : 0} 1 ${p(end)}Z` });
       s.style.fill = COLORS[i % COLORS.length];
+      // Colors repeat every six slices; fade each later round so repeats can be told apart.
+      s.style.opacity = [1, 0.62, 0.38][Math.floor(i / COLORS.length) % 3];
       s.setAttribute('class', 'chart-slice');
       s.append(make('title', {}, `${r.label}: ${show(r.values[0])}`));
       svg.append(s);
       const y = 60 + i * 27;
       const k = make('rect', { x: 340, y: y - 11, width: 12, height: 12 });
       k.style.fill = COLORS[i % COLORS.length];
+      k.style.opacity = s.style.opacity;
       svg.append(k, make('text', { x: 361, y, class: 'chart-label' }, `${r.label}  ${show(r.values[0])} (${Math.round(part * 100)}%)`));
       at = end;
     });
